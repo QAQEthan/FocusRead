@@ -1,0 +1,10 @@
+{
+  "manifest_version": 3,
+  "name": "FocusRead · 心流阅读",
+  "version": "0.2.0",
+  "description": "在原网页或沉浸视图跟读中英文技术文章。",
+  "permissions": ["activeTab", "scripting", "storage"],
+  "action": {"default_title":"心流阅读 · 开启或退出", "default_icon":"focus.svg"},
+  "icons": {"128":"book.svg"},
+  "background": {"scripts":["background.js"], "persistent":false}
+}
