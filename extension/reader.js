@@ -47,7 +47,7 @@
     #summary{margin:0 auto 7px;padding:16px 20px;background:#fcfff9;color:#183c35;border-radius:18px;width:340px;max-width:94vw;font-variant-numeric:tabular-nums}
     #summary div{display:flex;justify-content:space-between;margin:7px 0}#summary small{display:block;color:#526d65;border-top:1px solid #dde7de;padding-top:9px}#stats{font-size:12px;color:#aff2d4;font-variant-numeric:tabular-nums;background:#254841}
     </style><section id="paper" hidden><article></article></section><div id="ink"></div>
-    <div id="dock"><div id="msg"></div><section id="summary" hidden><b>阅读统计</b><div>本次跟读<strong id="session"></strong></div><div>本地累计<strong id="total"></strong></div><small>只计完成的文字，本次重读不重复计字。暂停不计时；手动模式按相邻单步间隔计时，每步最多 30 秒。</small></section><div id="extra" hidden>
+    <div id="dock"><div id="msg"></div><section id="summary" hidden><b>阅读统计</b><div>本次跟读<strong id="session"></strong></div><div>本地累计<strong id="total"></strong></div><small>→ 计入刚读完的文字，← 回看不加字。重读不重复计字。手动跟读每步最多计时 30 秒，切到后台即停。</small></section><div id="extra" hidden>
     <label>推进<select id="drive"><option value="auto">自动 ▾</option><option value="hold">按住空格</option><option value="step">手动单步</option></select></label>
     <label>周围变暗<input id="shade" type="range" min="0" max="80"></label><label>高亮<input type="color" id="color"></label><button id="again">↺ 重读本句</button></div>
     <div id="row"><button id="view"></button><button id="stats" title="查看阅读统计" aria-expanded="false"></button><button id="prev" title="上一个（←）">◀</button><button id="play"></button><button id="next" title="下一个（→）">▶</button>
@@ -81,14 +81,15 @@
   function cost(s){return (s.match(latin)||[]).length*2+(s.replace(latin,'').match(/[^\s\p{P}]/gu)||[]).length}
   let units=[], index=0, playing=false, timer, frame, immersive=false, finished=false;
   const session={chars:0,ms:0}, sent={chars:0,ms:0};
-  let base=null, since=null, lastStep=null, failed=false, revision=0;
+  let base=null, since=null, manualUntil=null, failed=false, revision=0;
+  function elapsed(now){return since===null?0:Math.max(0,Math.min(now,manualUntil??Infinity)-since)}
   function format(chars,ms){
     const seconds=Math.floor(ms/1000), pad=n=>String(n).padStart(2,'0');
     const hours=seconds>=3600?Math.floor(seconds/3600)+':':'';
     return `${chars.toLocaleString()} 字 · ${hours}${pad(Math.floor(seconds/60)%60)}:${pad(seconds%60)}`;
   }
   function renderStats(){
-    const ms=session.ms+(since===null?0:performance.now()-since);
+    const ms=session.ms+elapsed(performance.now());
     $('stats').textContent=$('session').textContent=format(session.chars,ms);
     $('total').textContent=failed?'存储不可用':base?format(base.chars+session.chars,base.ms+ms):'读取中…';
   }
@@ -107,9 +108,10 @@
     }catch{sent.chars-=chars;sent.ms-=ms;failed=true}
     renderStats();
   }
-  function clock(active){
+  function clock(active,deadline=null){
     const now=performance.now();
-    if(since!==null)session.ms+=now-since;
+    session.ms+=elapsed(now);
+    manualUntil=deadline;
     since=active?now:null;
     if(!active||session.ms-sent.ms>=5000)flush();
     renderStats();
@@ -122,13 +124,16 @@
       if(!b.seen[pos]){b.seen[pos]=1;session.chars++}
     }
   }
-  function step(){
-    const now=performance.now();
-    if(lastStep!==null&&!units[index].b.kind)session.ms+=Math.min(30000,now-lastStep);
-    credit();advance();
-    lastStep=finished||units[index].b.kind?null:now;
+  function step(dir=1){
+    if(document.hidden)return stop();
+    if(dir>0)credit();
+    advance(false,dir,true);
   }
-  const ticker=setInterval(()=>{if(playing)clock(true)},1000);
+  const ticker=setInterval(()=>{
+    if(since===null)return;
+    if(document.hidden || (manualUntil!==null && performance.now()>=manualUntil))return stop();
+    clock(true,manualUntil);
+  },1000);
   flush(true);
   function split(){
     const old=units[index];units=[];
@@ -202,23 +207,24 @@
     $('play').textContent=finished?'重读':playing?'Ⅱ 暂停':opt.drive==='step'?'下一步':opt.drive==='hold'?'按住 ▶':'▶ 播放';
     $('msg').textContent=pct+'%  ·  '+(finished?'已读完':u.b.kind?u.b.kind+' · 已暂停，继续时进入下文':playing?'跟读中 · 空格暂停':opt.drive==='hold'?'按住空格跟读，松开暂停':opt.drive==='step'?'空格前进 · ← 回退':'空格播放 · 点击正文定位 · R 重读本句');
   }
-  function stop(){clearTimeout(timer);playing=false;lastStep=null;clock(false);update()}
+  function stop(){clearTimeout(timer);playing=false;clock(false);update()}
   function show(){
     clearTimeout(timer);const {b,a,z}=units[index];if(b.kind) playing=false;
-    clock(playing);update();draw(true);
+    const deadline=playing||b.kind?null:manualUntil;
+    clock(playing||deadline!==null,deadline);update();draw(true);
     if(playing){
       const s=b.text.slice(a,z).trim(), delay=60000*Math.max(1,cost(s))/opt.speed;
       timer=setTimeout(()=>{if(document.hidden)return stop();credit();advance(true)},delay+(/[。！？.!?]$/.test(s)?400:/[，,;；:：]$/.test(s)?180:0));
     }
   }
-  function advance(run=false,dir=1){
-    lastStep=null;
+  function advance(run=false,dir=1,manual=false){
     if(index+dir>=units.length){finished=true;stop();return}
+    if(!run){clock(false);if(manual)manualUntil=performance.now()+30000}
     index=Math.max(0,index+dir);finished=false;playing=run;show();
   }
   function play(){
     if(playing)return stop();
-    if(finished){index=0;finished=false;if(opt.drive==='step'){show();lastStep=performance.now();return}}
+    if(finished){index=0;finished=false;if(opt.drive==='step'){manualUntil=performance.now()+30000;show();return}}
     else if(opt.drive==='step')return step();
     else if(units[index].b.kind)return advance(true);
     playing=true;show();
@@ -253,7 +259,10 @@
     if(e.metaKey||e.ctrlKey||e.altKey||e.shiftKey||e.isComposing)return;
     const target=ui.activeElement||e.target;
     if(e.key!=='Escape' && (target.isContentEditable||target.closest?.('textarea,select,input,button,[role=textbox]'))) return;
-    const act={Escape:exit,' ':play,ArrowRight:()=>advance(),ArrowLeft:()=>advance(false,-1),ArrowUp:()=>speed(30),ArrowDown:()=>speed(-30),r:again,R:again}[e.key];
+    const act={Escape:exit,' ':play,ArrowRight:()=>step(1),ArrowLeft:()=>step(-1),ArrowUp:()=>speed(30),ArrowDown:()=>speed(-30),r:again,R:again}[e.key];
+    if(e.repeat && (e.key==='ArrowRight'||e.key==='ArrowLeft')){
+      e.preventDefault();e.stopImmediatePropagation();advance(false,e.key==='ArrowRight'?1:-1);return;
+    }
     if(act){e.preventDefault();e.stopImmediatePropagation();if(!e.repeat||e.key.startsWith('Arrow'))act()}
   });
   on(window,'keyup',e=>{if(e.key===' ' && opt.drive==='hold')stop()});
@@ -275,7 +284,7 @@
     }
     if(!block)return;
     const i=units.findIndex(u=>u.b===block && u.z>Math.min(at,block.text.trimEnd().length-1));
-    if(i>=0){lastStep=null;index=i;finished=false;show()}
+    if(i>=0){if(!playing)clock(false);index=i;finished=false;show()}
   }
   on(root,'click',locate);on(paper,'click',locate);
   function redraw(){cancelAnimationFrame(frame);frame=requestAnimationFrame(()=>draw())}

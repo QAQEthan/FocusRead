@@ -18,6 +18,14 @@ assert(phrases===68,'original short phrases');
 assert($('stats').textContent==='0 字 · 00:00','navigation does not count');
 click('stats');assert(!$('summary').hidden && $('total').textContent==='0 字 · 00:00','initial totals');click('stats');
 for(let i=0;i<steps;i++)click('prev');
+key('ArrowRight');const first=parseInt($('stats').textContent);
+assert(first>0,'right credits completed phrase');
+await new Promise(r=>setTimeout(r,1100));key('ArrowLeft');
+assert(parseInt($('stats').textContent)===first && !$('stats').textContent.endsWith('00:00'),'back counts time only');
+key('ArrowRight');key('ArrowUp');key('ArrowDown');
+assert(parseInt($('stats').textContent)===first,'speed and reread do not duplicate');
+key('ArrowRight');assert(parseInt($('stats').textContent)>first,'new phrase credited');
+click('prev');click('prev');
 for(let pass=0;pass<2;pass++){
   choose('mode','sentence');click('next');click('next');click('next');
   const light=() => [...$('ink').children].slice(1).filter(el=>!el.style.borderBottom).map(el=>el.style.cssText).join('|');

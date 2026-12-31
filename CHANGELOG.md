@@ -1,5 +1,10 @@
 # 更新记录 / Changelog
 
+## v0.2.1
+
+- 修复方向键手动阅读的字数和计时统计，保留原按键映射。回看不重复计字，每步最多计时 30 秒。
+- Fixed reading stats during arrow-key navigation without changing shortcuts.
+
 ## v0.2.0
 
 - 书页与星光图标、独立的 Safari 工具栏图形。
